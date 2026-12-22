@@ -3,6 +3,9 @@
 	UI: Fluent Revamped (https://github.com/ActualMasterOogway/Fluent-Renewed)
 --]]
 
+local VERSION = "1.0.1"
+local RAW_URL = "https://raw.githubusercontent.com/stephenbertinato/ThrowAnEgg/main/ThrowAnEgg.luau"
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
@@ -2469,6 +2472,43 @@ task.spawn(function()
 	end
 end)
 
-getgenv().__ThrowAnEgg = { stopFlag = stopFlag, S = S, unload = unload, doPerfectThrow = doPerfectThrow, tpForEgg = tpForEgg, eggHasMissing = eggHasMissing, eggMissingSub = eggMissingSub, eggSubName = eggSubName, stateAtTP = stateAtTP, strengthGate = strengthGate, gateLine = gateLine, fmtEta = fmtEta, strengthNum = strengthNum, petOddsIn = petOddsIn, bigText = bigText, stopBench = stopBench, data = data, toggleThrow = toggleThrow, toggleIndex = toggleIndex, toggleTrain = toggleTrain, sellStep = sellStep, unlockStep = unlockStep, freeRewardsStep = freeRewardsStep, skipHatchLanded = skipHatchLanded, antiAfkStep = antiAfkStep, speedStep = speedStep, startFly = startFly, stopFly = stopFly, noclipStep = noclipStep, infiniteJump = infiniteJump, tpToBar = tpToBar, tpToPen = tpToPen }
+getgenv().__ThrowAnEgg = { stopFlag = stopFlag, version = VERSION, S = S, unload = unload, doPerfectThrow = doPerfectThrow, tpForEgg = tpForEgg, eggHasMissing = eggHasMissing, eggMissingSub = eggMissingSub, eggSubName = eggSubName, stateAtTP = stateAtTP, strengthGate = strengthGate, gateLine = gateLine, fmtEta = fmtEta, strengthNum = strengthNum, petOddsIn = petOddsIn, bigText = bigText, stopBench = stopBench, data = data, toggleThrow = toggleThrow, toggleIndex = toggleIndex, toggleTrain = toggleTrain, sellStep = sellStep, unlockStep = unlockStep, freeRewardsStep = freeRewardsStep, skipHatchLanded = skipHatchLanded, antiAfkStep = antiAfkStep, speedStep = speedStep, startFly = startFly, stopFly = stopFly, noclipStep = noclipStep, infiniteJump = infiniteJump, tpToBar = tpToBar, tpToPen = tpToPen }
 
-notify("Throw An Egg", "Script loaded. RightCtrl minimizes the window.")
+-- auto update: fetch the GitHub file, and if it has an other VERSION, load it in place
+-- (the new copy keeps the toggles and blocks from this one and unloads it)
+local function checkUpdate()
+	local src = game:HttpGet(RAW_URL .. "?t=" .. os.time())
+	if type(src) ~= "string" then
+		return
+	end
+	local v = string.match(src, 'VERSION%s*=%s*"([^"]+)"')
+	if not v or v == VERSION then
+		return
+	end
+	local fn = loadstring(src, "ThrowAnEgg")
+	if not fn then
+		return
+	end
+	getgenv().__ThrowAnEggJustUpdated = true
+	fn()
+end
+
+task.spawn(function()
+	task.wait(15)
+	while not shouldStop() do
+		pcall(checkUpdate)
+		for _ = 1, 60 do
+			if shouldStop() then
+				break
+			end
+			task.wait(1)
+		end
+	end
+end)
+
+if getgenv().__ThrowAnEggJustUpdated then
+	getgenv().__ThrowAnEggJustUpdated = nil
+	notify("Throw An Egg", "Updated to version " .. VERSION .. ". RightCtrl minimizes the window.")
+else
+	notify("Throw An Egg", "Script loaded. RightCtrl minimizes the window.")
+end
