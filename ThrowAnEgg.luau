@@ -78,17 +78,47 @@ local S = {
 	blocks = {},
 }
 
--- reload helper: the loader copies the old toggles here so a reload keeps them on
+-- reload helper: running the script again keeps the toggles and the scheduler blocks of the copy that
+-- is already running (a loader can also pass them in __ThrowAnEggKeep)
 -- (must run before the UI is built: every toggle takes Default = S.<name>)
 do
+	local old = getgenv().__ThrowAnEgg
 	local keep = getgenv().__ThrowAnEggKeep
+	if type(keep) ~= "table" and type(old) == "table" and type(old.S) == "table" then
+		keep = {}
+		for k, v in pairs(old.S) do
+			if type(v) == "boolean" then
+				keep[k] = v
+			end
+		end
+		if type(old.S.blocks) == "table" then
+			local blocks = {}
+			for i, b in ipairs(old.S.blocks) do
+				if type(b) == "table" then
+					blocks[i] = { mode = b.mode, minutes = b.minutes }
+				end
+			end
+			keep.blocks = blocks
+		end
+	end
+	getgenv().__ThrowAnEggKeep = nil
 	if type(keep) == "table" then
-		getgenv().__ThrowAnEggKeep = nil
 		for k, v in pairs(keep) do
 			if type(S[k]) == "boolean" and type(v) == "boolean" then
 				S[k] = v
+			elseif k == "blocks" and type(v) == "table" then
+				local blocks = {}
+				for i, b in ipairs(v) do
+					if type(b) == "table" and (b.mode == "Throw" or b.mode == "Train") then
+						blocks[i] = { mode = b.mode, minutes = math.max(1, math.min(120, math.floor(tonumber(b.minutes) or 1))) }
+					end
+				end
+				S.blocks = blocks
 			end
 		end
+	end
+	if type(old) == "table" and type(old.unload) == "function" then
+		pcall(old.unload)
 	end
 end
 
