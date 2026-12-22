@@ -3,7 +3,7 @@
 	UI: Fluent Revamped (https://github.com/ActualMasterOogway/Fluent-Renewed)
 --]]
 
-local VERSION = "1.1.0"
+local VERSION = "1.2.0"
 local RAW_URL = "https://raw.githubusercontent.com/stephenbertinato/ThrowAnEgg/main/ThrowAnEgg.luau"
 
 local Players = game:GetService("Players")
@@ -2040,6 +2040,26 @@ local Tabs = {
 	Sched = Window:AddTab({ Title = "Scheduler", Icon = "clock" }),
 }
 
+
+Tabs.Config = Window:AddTab({ Title = "Configs", Icon = "save" })
+
+-- remembers every toggle/slider/dropdown/input by its title, so configs can update the UI
+local CFG = { controls = {} }
+for _, tab in pairs(Tabs) do
+	for _, method in ipairs({ "AddToggle", "AddSlider", "AddDropdown", "AddInput" }) do
+		local original = tab[method]
+		tab[method] = function(self, ...)
+			local control = original(self, ...)
+			local args = table.pack(...)
+			local opts = args[args.n]
+			if type(opts) == "table" and opts.Title then
+				CFG.controls[opts.Title] = control
+			end
+			return control
+		end
+	end
+end
+
 local function setParagraph(para, text)
 	-- write the content label directly: the Fluent SetContent/SetValue methods do not always refresh it
 	local inst = type(para) == "table" and para.Instance or nil
@@ -2602,6 +2622,331 @@ unload = function()
 	end)
 end
 
+-- ============================================================================
+-- Configs (own function so it doesn't use up the script's local limit)
+-- ============================================================================
+;(function()
+	local DIR = "ThrowAnEgg/configs"
+	local AUTO = "ThrowAnEgg/autoload.txt"
+	local PREFIX = "TAE1:"
+	local hasFiles = writefile and readfile and isfile and isfolder and makefolder and listfiles and delfile
+
+	local TITLES = {
+		autoThrow = "Auto Throw Egg (Frame Perfect)", clickPetLuck = "Auto Click 2x Pet Luck",
+		indexCollector = "Auto Index Collector", autoTrain = "Auto Train",
+		clickTrainSpeed = "Auto Click 2x Train Speed", equipBest = "Auto Equip Best Pets",
+		sellPets = "Auto Sell Extra Pets", claimIndex = "Auto Claim Index",
+		claimQuests = "Auto Claim Daily Quests", claimAdvent = "Auto Claim Advent Calendar",
+		claimPresents = "Auto Claim Prize Track", upgradeBar = "Auto Upgrade Bar",
+		upgradeTrails = "Auto Upgrade Trails", trailTeleport = "Teleport To Trail Shop When Buying",
+		freeRewards = "Auto Claim Free Rewards", buySlots = "Auto Buy Pen Slots",
+		skipHatch = "Skip Hatch Animation", antiAfk = "Anti AFK",
+		autoDismiss = "Auto Dismiss AFK Popups", speedOn = "Speed", speedValue = "Walk Speed",
+		flyOn = "Fly", flySpeed = "Fly Speed", noclip = "Noclip", infJump = "Infinite Jump",
+		useSuperLucky = "Auto Use SUPER LUCKY Egg", luckyEvents = "Events",
+		webhookUrl = "Webhook URL", webhookOdds = "Minimum Odds", schedulerOn = "Enable Scheduler",
+	}
+	local RANGES = { speedValue = { 16, 300 }, flySpeed = { 10, 300 } }
+
+	local function ensureDirs()
+		if not isfolder("ThrowAnEgg") then makefolder("ThrowAnEgg") end
+		if not isfolder(DIR) then makefolder(DIR) end
+	end
+
+	local function clean(name)
+		name = tostring(name or ""):gsub("[^%w _%-]", "")
+		return (name:match("^%s*(.-)%s*$") or ""):sub(1, 32)
+	end
+
+	local function path(name)
+		return DIR .. "/" .. name .. ".json"
+	end
+
+	local function list()
+		local names = {}
+		if hasFiles then
+			ensureDirs()
+			for _, file in ipairs(listfiles(DIR)) do
+				local name = file:match("([^/\\]+)%.json$")
+				if name then names[#names + 1] = name end
+			end
+			table.sort(names)
+		end
+		return names
+	end
+
+	local function autoName()
+		if hasFiles and isfile(AUTO) then
+			local name = clean(readfile(AUTO))
+			if name ~= "" and isfile(path(name)) then return name end
+		end
+		return nil
+	end
+
+	local function snapshot(forSharing)
+		local out = {}
+		for key in pairs(TITLES) do
+			out[key] = S[key]
+		end
+		out.blocks = S.blocks
+		if forSharing then
+			out.webhookUrl = nil -- never share your webhook
+		end
+		return out
+	end
+
+	local function decode(text)
+		text = tostring(text or ""):match("^%s*(.-)%s*$")
+		if text:sub(1, #PREFIX) == PREFIX then
+			text = text:sub(#PREFIX + 1)
+		end
+		local ok, result = pcall(HttpService.JSONDecode, HttpService, text)
+		return ok and type(result) == "table" and result or nil
+	end
+
+	local function setControl(key, value)
+		local control = CFG.controls[TITLES[key]]
+		if control then
+			local ok, err = pcall(function() control:SetValue(value) end)
+			if not ok then warn("[Config] " .. key .. ": " .. tostring(err)) end
+		end
+	end
+
+	local function apply(cfg)
+		-- values first, so toggles start with the right settings
+		for key, range in pairs(RANGES) do
+			local n = tonumber(cfg[key])
+			if n and n == n then
+				n = math.floor(math.clamp(n, range[1], range[2]))
+				setControl(key, n)
+				S[key] = n
+			end
+		end
+		if type(cfg.luckyEvents) == "table" then
+			local picked, names = {}, {}
+			for _, name in ipairs(cfg.luckyEvents) do
+				if name == "Meteor" or name == "Frozen" then
+					picked[name] = true
+					names[#names + 1] = name
+				end
+			end
+			setControl("luckyEvents", picked)
+			S.luckyEvents = names
+		end
+		for label, odds in pairs(ODDS_OPTIONS) do
+			if odds == cfg.webhookOdds then
+				setControl("webhookOdds", label)
+				S.webhookOdds = odds
+			end
+		end
+		if type(cfg.webhookUrl) == "string" then
+			setControl("webhookUrl", cfg.webhookUrl)
+			S.webhookUrl = cfg.webhookUrl
+		end
+		if type(cfg.blocks) == "table" then
+			local blocks = {}
+			for _, b in ipairs(cfg.blocks) do
+				if type(b) == "table" and (b.mode == "Throw" or b.mode == "Train") then
+					blocks[#blocks + 1] = { mode = b.mode, minutes = math.floor(math.clamp(tonumber(b.minutes) or 1, 1, 120)) }
+				end
+			end
+			S.blocks = blocks
+			SCHED.index, SCHED.mode = nil, nil
+			refreshBlocks()
+		end
+		-- turn things off before turning things on (Throw and Train exclude each other)
+		for _, pass in ipairs({ false, true }) do
+			for key in pairs(TITLES) do
+				if type(S[key]) == "boolean" and cfg[key] == pass and S[key] ~= pass then
+					setControl(key, pass)
+					S[key] = pass
+				end
+			end
+		end
+	end
+
+	-- UI ---------------------------------------------------------------------
+	local nameText, importText, selected = "", "", nil
+	local dropdown, para, pending
+
+	local function refreshInfo()
+		pending = string.format("Selected: %s\nAuto load: %s\nSaved configs: %d", selected or "none", autoName() or "off", #list())
+	end
+
+	local function refreshList(pick)
+		local names = list()
+		selected = table.find(names, pick) and pick or nil
+		pcall(function()
+			dropdown:SetValues(names)
+			dropdown:SetValue(selected)
+		end)
+		refreshInfo()
+	end
+
+	local function save(name)
+		ensureDirs()
+		writefile(path(name), HttpService:JSONEncode(snapshot(false)))
+		refreshList(name)
+		notify("Configs", "Saved " .. name)
+	end
+
+	local function load(name)
+		local cfg = name and isfile(path(name)) and decode(readfile(path(name)))
+		if not cfg then
+			notify("Configs", "Could not load that config")
+			return
+		end
+		apply(cfg)
+		notify("Configs", "Loaded " .. name)
+	end
+
+	local function needSelected()
+		if selected and isfile(path(selected)) then return true end
+		notify("Configs", "Pick a config first")
+		return false
+	end
+
+	local function confirm(title, content, action)
+		Window:Dialog({
+			Title = title,
+			Content = content,
+			Buttons = { { Title = "Yes", Callback = action }, { Title = "Cancel" } },
+		})
+	end
+
+	local function button(title, description, callback)
+		Tabs.Config:AddButton({
+			Title = title,
+			Description = description,
+			Callback = function()
+				if not hasFiles then
+					notify("Configs", "Your executor has no file functions")
+					return
+				end
+				local ok, err = pcall(callback)
+				if not ok then notify("Configs", "Error: " .. tostring(err)) end
+			end,
+		})
+	end
+
+	para = Tabs.Config:AddParagraph(Tabs.Config, { Title = "📁 My Configs", Content = "" })
+
+	dropdown = Tabs.Config:AddDropdown(Tabs.Config, {
+		Title = "Saved Config",
+		Values = list(),
+		Multi = false,
+		Callback = function(v)
+			selected = v
+			refreshInfo()
+		end,
+	})
+
+	button("Load Selected", "Apply the selected config", function()
+		if needSelected() then load(selected) end
+	end)
+	button("Overwrite Selected", "Save your current settings over it", function()
+		if needSelected() then
+			local name = selected
+			confirm("Overwrite", "Overwrite " .. name .. "?", function() save(name) end)
+		end
+	end)
+	button("Set As Auto Load", "Loads this config every time you execute", function()
+		if needSelected() then
+			writefile(AUTO, selected)
+			refreshInfo()
+			notify("Configs", selected .. " will auto load")
+		end
+	end)
+	button("Turn Off Auto Load", nil, function()
+		if isfile(AUTO) then delfile(AUTO) end
+		refreshInfo()
+	end)
+	button("Delete Selected", nil, function()
+		if needSelected() then
+			local name = selected
+			confirm("Delete", "Delete " .. name .. "?", function()
+				if autoName() == name then delfile(AUTO) end
+				delfile(path(name))
+				refreshList()
+			end)
+		end
+	end)
+
+	Tabs.Config:AddParagraph(Tabs.Config, { Title = "➕ Create", Content = "Name your current setup and save it." })
+	Tabs.Config:AddInput(Tabs.Config, {
+		Title = "Config Name",
+		Default = "",
+		Placeholder = "e.g. overnight",
+		Callback = function(v) nameText = v end,
+	})
+	button("Save New Config", nil, function()
+		local name = clean(nameText)
+		if name == "" then
+			notify("Configs", "Type a name first")
+		elseif isfile(path(name)) then
+			notify("Configs", "Name taken, use Overwrite Selected")
+		else
+			save(name)
+		end
+	end)
+
+	Tabs.Config:AddParagraph(Tabs.Config, { Title = "🔗 Share", Content = "Share codes never include your webhook URL." })
+	button("Copy Share Code", "Copies your current settings", function()
+		local copy = setclipboard or toclipboard
+		if not copy then
+			notify("Configs", "Your executor cannot copy to the clipboard")
+			return
+		end
+		copy(PREFIX .. HttpService:JSONEncode(snapshot(true)))
+		notify("Configs", "Share code copied")
+	end)
+	Tabs.Config:AddInput(Tabs.Config, {
+		Title = "Paste Share Code",
+		Default = "",
+		Placeholder = "TAE1:{...}",
+		Callback = function(v) importText = v end,
+	})
+	button("Import Code", "Saves it to your list. Press Load Selected to use it", function()
+		local cfg = decode(importText)
+		if not cfg then
+			notify("Configs", "Invalid share code")
+			return
+		end
+		cfg.webhookUrl = nil -- ignore webhooks from other people
+		local base = clean(nameText) ~= "" and clean(nameText) or "imported"
+		local name, i = base, 1
+		while isfile(path(name)) do
+			i += 1
+			name = base .. " " .. i
+		end
+		ensureDirs()
+		writefile(path(name), HttpService:JSONEncode(cfg))
+		refreshList(name)
+		notify("Configs", "Imported as " .. name .. (cfg.sellPets == true and ". Warning: it turns on Auto Sell!" or ""))
+	end)
+
+	table.insert(conns, RunService.Heartbeat:Connect(function()
+		if pending then
+			local text = pending
+			pending = nil
+			setParagraph(para, text)
+		end
+	end))
+	refreshList(autoName())
+
+	CFG.snapshot = snapshot
+	CFG.startup = function()
+		local session = getgenv().__ThrowAnEggSession
+		getgenv().__ThrowAnEggSession = nil
+		if type(session) == "table" then
+			apply(session) -- after an auto update, keep what was running
+		elseif autoName() then
+			local ok, err = pcall(load, autoName())
+			if not ok then warn("[Config] auto load failed: " .. tostring(err)) end
+		end
+	end
+end)()
+
 -- status refresh loop
 task.spawn(function()
 	while not shouldStop() do
@@ -2652,6 +2997,7 @@ local function checkUpdate()
 	if not fn then
 		return
 	end
+	getgenv().__ThrowAnEggSession = CFG.snapshot(false)
 	getgenv().__ThrowAnEggJustUpdated = true
 	fn()
 end
@@ -2669,6 +3015,7 @@ task.spawn(function()
 	end
 end)
 
+CFG.startup()
 if getgenv().__ThrowAnEggJustUpdated then
 	getgenv().__ThrowAnEggJustUpdated = nil
 	notify("Throw An Egg", "Updated to version " .. VERSION .. ". RightCtrl minimizes the window.")
