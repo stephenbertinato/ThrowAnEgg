@@ -3,7 +3,7 @@
 	UI: Fluent Revamped (https://github.com/ActualMasterOogway/Fluent-Renewed)
 --]]
 
-local VERSION = "1.0.2"
+local VERSION = "1.1.0"
 local RAW_URL = "https://raw.githubusercontent.com/stephenbertinato/ThrowAnEgg/main/ThrowAnEgg.luau"
 
 local Players = game:GetService("Players")
@@ -60,6 +60,7 @@ local S = {
 	freeRewards = false,
 	skipHatch = true,
 	antiAfk = false,
+	autoDismiss = true,
 	speedOn = false,
 	speedValue = 32,
 	flyOn = false,
@@ -1328,6 +1329,157 @@ local function antiAfkStep()
 end
 
 -- ============================================================================
+-- Auto Dismiss AFK Popups (While You Were Away, Auto Throw recap, Welcome Back)
+-- ============================================================================
+
+local POPUPS = {
+	{ key = "away", gui = "TossAutoAway", card = "AutoAway", button = "Close", label = "AFK popup" },
+	{ key = "recap", gui = "TossAutoRecap", card = "AutoRecap", button = "Nice", label = "AFK recap", recap = true },
+	{ key = "welcome", gui = "TossWelcome", card = "Welcome", button = "Claim", label = "Welcome Back popup", claim = true },
+}
+local popupState = {}
+
+-- press a game button through the same Activated signal a real click uses
+local function pressButton(btn)
+	if not btn or not btn:IsA("GuiButton") then
+		return false
+	end
+	if type(getconnections) == "function" then
+		local ok, conns = pcall(getconnections, btn.Activated)
+		if ok and type(conns) == "table" and #conns > 0 then
+			for _, c in ipairs(conns) do
+				if not pcall(function()
+					c:Fire()
+				end) then
+					pcall(function()
+						c.Function()
+					end)
+				end
+			end
+			return true
+		end
+	end
+	if type(firesignal) == "function" and pcall(firesignal, btn.Activated) then
+		return true
+	end
+	return false
+end
+
+local function popupStep()
+	if not S.autoDismiss or shouldStop() then
+		return
+	end
+	local pg = LP:FindFirstChildOfClass("PlayerGui")
+	if not pg then
+		return
+	end
+	local t = os.clock()
+	for _, p in ipairs(POPUPS) do
+		pcall(function()
+			local st = popupState[p.key]
+			if not st then
+				st = { open = false, since = 0, lastClick = 0, clicks = 0, acked = false }
+				popupState[p.key] = st
+			end
+			local gui = pg:FindFirstChild(p.gui)
+			local guiOn = gui ~= nil and (not gui:IsA("ScreenGui") or gui.Enabled)
+			local card = guiOn and gui:FindFirstChild(p.card) or nil
+			local dim = guiOn and gui:FindFirstChild("Dim") or nil
+			local cardUp = card ~= nil and card:IsA("GuiObject") and card.Visible
+			local dimUp = dim ~= nil and dim:IsA("GuiObject") and dim.Visible
+
+			if (cardUp or dimUp) and not st.open then
+				st.open = true
+				st.since = t
+				st.lastClick = 0
+				st.clicks = 0
+				st.acked = false
+			end
+			if not st.open then
+				return
+			end
+
+			-- unblock at once: Toss.canStart() checks State.menuOpen, the recap also waits on State.recapDue
+			-- hide the card in the same frame, so it is gone even if the game ignores the click
+			if cardUp or dimUp then
+				pcall(function()
+					State.menuOpen = false
+				end)
+				if p.recap then
+					pcall(function()
+						State.recapDue = false
+					end)
+				end
+				if cardUp then
+					card.Visible = false
+				end
+				if dimUp then
+					dim.Visible = false
+				end
+			end
+
+			local btn = card and card:FindFirstChild(p.button)
+			local hasBtn = btn ~= nil and btn:IsA("GuiButton")
+			local done = false
+
+			if p.claim then
+				-- Welcome Back: Claim pays the offline cash and the server then closes the card
+				local d = data()
+				local unpaid = type(d) == "table" and (tonumber(d.Offline) or 0) > 0
+				if st.clicks == 0 then
+					st.clicks = 1
+					if not pressButton(btn) and unpaid then
+						pcall(function()
+							Net.Act:FireServer("offline", "claim")
+						end)
+					end
+				elseif unpaid and st.clicks == 1 and t - st.since >= 1 then
+					-- the click went nowhere or the server missed it: ask once more directly
+					st.clicks = 2
+					pcall(function()
+						Net.Act:FireServer("offline", "claim")
+					end)
+				end
+				if not cardUp and not dimUp and (t - st.since >= 1.5 or (not unpaid and t - st.since >= 0.3)) then
+					done = true
+				end
+			else
+				-- the game ignores clicks for 0.45 s after the card opens; its close tween shrinks the Pop scale
+				local pop = card and card:FindFirstChild("Pop")
+				local closing = t >= st.since + 0.45 and pop ~= nil and pop:IsA("UIScale") and pop.Scale < 0.8
+				if closing or t - st.since >= 2.5 or st.clicks >= 10 then
+					done = true
+				elseif hasBtn then
+					if t >= st.since + 0.5 and t - st.lastClick >= 0.15 then
+						st.lastClick = t
+						st.clicks = st.clicks + 1
+						pressButton(btn)
+					end
+					if p.recap and st.clicks > 0 and not st.acked then
+						local d = data()
+						local aa = type(d) == "table" and d.AutoAway or nil
+						if type(aa) == "table" and aa.id ~= nil then
+							st.acked = true
+							pcall(function()
+								Net.Act:FireServer("autoAway", "seen", aa.id)
+							end)
+						end
+					end
+				elseif t - st.since >= 0.5 then
+					-- a game update removed the button: the direct hide above is all that is needed
+					done = true
+				end
+			end
+
+			if done and not cardUp and not dimUp then
+				st.open = false
+				setStatus("Closed " .. p.label)
+			end
+		end)
+	end
+end
+
+-- ============================================================================
 -- Movement: Speed, Fly, Noclip, Infinite Jump, Teleports
 -- ============================================================================
 
@@ -1761,6 +1913,7 @@ end))
 task.spawn(function()
 	while not shouldStop() do
 		local ok, err = pcall(function()
+			popupStep()
 			if not wantsThrow() or not allowThrow() then
 				return
 			end
@@ -1835,6 +1988,7 @@ task.spawn(function()
 	local lastBagScan = 0
 	while not shouldStop() do
 		pcall(function()
+			popupStep()
 			schedulerTick()
 			petLuckStep()
 			trainStep()
@@ -2136,6 +2290,15 @@ Tabs.Extras:AddToggle(Tabs.Extras, {
 	Default = S.antiAfk,
 	Callback = function(v)
 		S.antiAfk = v
+	end,
+})
+
+Tabs.Extras:AddToggle(Tabs.Extras, {
+	Title = "Auto Dismiss AFK Popups",
+	Description = "Closes the while-you-were-away, Auto Throw recap and Welcome Back popups at once so tasks keep running",
+	Default = S.autoDismiss,
+	Callback = function(v)
+		S.autoDismiss = v
 	end,
 })
 
@@ -2472,7 +2635,7 @@ task.spawn(function()
 	end
 end)
 
-getgenv().__ThrowAnEgg = { stopFlag = stopFlag, version = VERSION, S = S, unload = unload, doPerfectThrow = doPerfectThrow, tpForEgg = tpForEgg, eggHasMissing = eggHasMissing, eggMissingSub = eggMissingSub, eggSubName = eggSubName, stateAtTP = stateAtTP, strengthGate = strengthGate, gateLine = gateLine, fmtEta = fmtEta, strengthNum = strengthNum, petOddsIn = petOddsIn, bigText = bigText, stopBench = stopBench, data = data, toggleThrow = toggleThrow, toggleIndex = toggleIndex, toggleTrain = toggleTrain, sellStep = sellStep, unlockStep = unlockStep, freeRewardsStep = freeRewardsStep, skipHatchLanded = skipHatchLanded, antiAfkStep = antiAfkStep, speedStep = speedStep, startFly = startFly, stopFly = stopFly, noclipStep = noclipStep, infiniteJump = infiniteJump, tpToBar = tpToBar, tpToPen = tpToPen }
+getgenv().__ThrowAnEgg = { stopFlag = stopFlag, version = VERSION, S = S, unload = unload, doPerfectThrow = doPerfectThrow, tpForEgg = tpForEgg, eggHasMissing = eggHasMissing, eggMissingSub = eggMissingSub, eggSubName = eggSubName, stateAtTP = stateAtTP, strengthGate = strengthGate, gateLine = gateLine, fmtEta = fmtEta, strengthNum = strengthNum, petOddsIn = petOddsIn, bigText = bigText, stopBench = stopBench, data = data, toggleThrow = toggleThrow, toggleIndex = toggleIndex, toggleTrain = toggleTrain, sellStep = sellStep, unlockStep = unlockStep, freeRewardsStep = freeRewardsStep, skipHatchLanded = skipHatchLanded, antiAfkStep = antiAfkStep, popupStep = popupStep, pressButton = pressButton, speedStep = speedStep, startFly = startFly, stopFly = stopFly, noclipStep = noclipStep, infiniteJump = infiniteJump, tpToBar = tpToBar, tpToPen = tpToPen }
 
 -- auto update: fetch the GitHub file, and if it has an other VERSION, load it in place
 -- (the new copy keeps the toggles and blocks from this one and unloads it)
