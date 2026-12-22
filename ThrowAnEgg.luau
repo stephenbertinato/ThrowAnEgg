@@ -3,7 +3,7 @@
 	UI: Fluent Revamped (https://github.com/ActualMasterOogway/Fluent-Renewed)
 --]]
 
-local VERSION = "1.0.1"
+local VERSION = "1.0.2"
 local RAW_URL = "https://raw.githubusercontent.com/stephenbertinato/ThrowAnEgg/main/ThrowAnEgg.luau"
 
 local Players = game:GetService("Players")
